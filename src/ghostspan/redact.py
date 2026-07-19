@@ -10,7 +10,11 @@ import re
 DEFAULT_MAX_CONTENT_CHARS = 200
 
 _BUILTIN_PATTERNS = [
-    re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+"),  # emails
+    # Local part has no internal dot-ambiguity (no [\w.]+ overlap that lets
+    # the backtracker try exponentially many split points against a
+    # non-matching tail): a run of word/+/- chars, then zero or more single
+    # dot-separated runs, same shape for the domain.
+    re.compile(r"[\w+-]+(?:\.[\w+-]+)*@[\w-]+(?:\.[\w-]+)+"),  # emails
     re.compile(r"\b(Bearer|bearer)\s+[A-Za-z0-9\-_.]+"),  # bearer tokens
     re.compile(r"\b[A-Za-z0-9_-]{20,}\b"),  # opaque long tokens/keys
     re.compile(r"\b\d{9,}\b"),  # long digit runs (phone/account/card-ish)
@@ -31,7 +35,12 @@ def redact_snippet(
 ) -> str:
     if text is None:
         return ""
-    out = text
+    # Hard cap BEFORE any pattern runs: regex cost scales with input length
+    # (worst case catastrophically for a poorly shaped pattern), and this
+    # snippet is only ever going to be truncated to max_chars anyway, so
+    # there is no reason to ever run a pattern over more than a small,
+    # bounded multiple of that.
+    out = text[: max_chars * 10]
     for pattern in patterns:
         out = pattern.sub("[REDACTED]", out)
     truncated = out[:max_chars]

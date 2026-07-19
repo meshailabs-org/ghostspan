@@ -73,7 +73,6 @@ def build_trace_set(
     formats_seen: set[str] = set()
 
     generations_total = 0
-    generations_with_content = 0
     has_execute_tool = False
     models: set[str] = set()
     systems: set[str] = set()
@@ -104,8 +103,6 @@ def build_trace_set(
 
             if Generation.is_generation_span(span):
                 generations_total += 1
-                if span.content_present:
-                    generations_with_content += 1
                 model = span.attrs.get("gen_ai.response.model") or span.attrs.get("gen_ai.request.model")
                 if model:
                     models.add(str(model))
@@ -133,9 +130,7 @@ def build_trace_set(
     all_ends = [t.end_ns for t in traces if t.end_ns]
     time_range = (min(all_starts) if all_starts else None, max(all_ends) if all_ends else None)
 
-    coverage = Coverage(
-        generations_with_content=generations_with_content, has_execute_tool_spans=has_execute_tool,
-    )
+    coverage = Coverage(has_execute_tool_spans=has_execute_tool)
 
     return TraceSet(
         traces=tuple(traces), source_files=tuple(source_files),

@@ -20,12 +20,23 @@ def test_below_min_samples_reports_insufficient_volume(tmp_path):
 
 
 def test_outlier_flagged_above_min_samples(tmp_path):
-    # 95 typical calls (200 tokens) plus a rising tail of 5 large calls: with
-    # a small handful of outliers, nearest-rank p99 lands on the 4th-largest
-    # (80000), so only the single largest (90000) is strictly above it.
     spans = [_gen(i, 100, 100) for i in range(95)]
     for j, total in enumerate((50_000, 60_000, 70_000, 80_000, 90_000)):
         spans.append(_gen(95 + j, total // 2, total - total // 2))
+    p = write_otlp_spans(tmp_path / "t.jsonl", spans)
+    ts = build_trace_set([str(p)])
+    result = d6.run(ts, min_samples=30)
+    hits = [f for f in result.findings if "expensive" in f.title]
+    assert hits and hits[0].count >= 1
+
+
+def test_leave_one_out_threshold_flags_outlier_at_n30(tmp_path):
+    """Regression for the D6/D7 threshold bug: nearest-rank p99 with a
+    strict '>' comparison could never fire for group sizes 30-51, because
+    the single most extreme point IS the p99 point (comparing itself to
+    itself). n=30, 29 typical calls + one wildly larger one, must flag it."""
+    spans = [_gen(i, 50, 50) for i in range(29)]  # 100 total tokens each
+    spans.append(_gen(29, 5000, 5000))  # 10000 total tokens
     p = write_otlp_spans(tmp_path / "t.jsonl", spans)
     ts = build_trace_set([str(p)])
     result = d6.run(ts, min_samples=30)

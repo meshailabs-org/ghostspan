@@ -116,7 +116,10 @@ def parse_langfuse_file(path: Path) -> Iterator[tuple[Optional[Span], Optional[S
     source = str(path)
     try:
         doc = _load_document(path)
-    except json.JSONDecodeError as e:
+    except (json.JSONDecodeError, RecursionError) as e:
+        # RecursionError: a deeply nested document (e.g. 100k nested arrays)
+        # blows Python's recursion limit inside the stdlib decoder itself;
+        # degrade the same way malformed JSON does, never crash uncaught.
         yield None, SkipRecord(source_file=source, line=None, reason=f"invalid JSON: {e}")
         return
 

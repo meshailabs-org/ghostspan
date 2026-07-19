@@ -29,11 +29,27 @@ PRICING_TABLE: dict[str, tuple[float, float]] = {
 def load_price_map(path: str) -> dict[str, tuple[float, float]]:
     """Load a user-supplied --price-map JSON file. Shape:
     {"model-name": {"input_per_1k": 0.003, "output_per_1k": 0.015}, ...}
+
+    Raises ValueError (not a bare AttributeError/TypeError/KeyError) on any
+    structural mismatch, with a message naming the offending entry, so the
+    CLI can turn it into a clean usage error instead of a traceback.
     """
     raw = json.loads(Path(path).read_text())
+    if not isinstance(raw, dict):
+        raise ValueError(f"--price-map must be a JSON object of model -> rates, got {type(raw).__name__}")
     out: dict[str, tuple[float, float]] = {}
     for model, v in raw.items():
-        out[model] = (float(v["input_per_1k"]), float(v["output_per_1k"]))
+        if not isinstance(v, dict):
+            raise ValueError(
+                f"--price-map entry {model!r} must be an object with input_per_1k/output_per_1k, "
+                f"got {type(v).__name__}"
+            )
+        if "input_per_1k" not in v or "output_per_1k" not in v:
+            raise ValueError(f"--price-map entry {model!r} is missing input_per_1k/output_per_1k")
+        try:
+            out[model] = (float(v["input_per_1k"]), float(v["output_per_1k"]))
+        except (TypeError, ValueError) as e:
+            raise ValueError(f"--price-map entry {model!r} has non-numeric rates: {e}")
     return out
 
 

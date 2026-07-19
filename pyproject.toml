@@ -45,3 +45,4 @@ packages = ["src/ghostspan"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["."]

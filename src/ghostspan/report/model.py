@@ -29,10 +29,12 @@ METHODOLOGY = {
     "D1": (
         "Swallowed errors (HIGH, MEDIUM sub-tier). A descendant span has status==ERROR while its "
         "root and every intervening ancestor are UNSET/OK. Root explicitly OK => HIGH; root UNSET "
-        "=> MEDIUM. No thresholds; every instance is reported. Abandoned tool-call sub-signal "
-        "(HIGH): a generation's finish_reasons contains tool_calls/function_call and no "
-        "execute_tool span follows it in the trace; gated on the dataset containing execute_tool "
-        "spans somewhere, else explicitly skipped."
+        "=> MEDIUM. No thresholds; every instance is reported. A cyclic parent_id chain has no "
+        "well-defined root, so it is excluded from the denominator rather than mislabeling an "
+        "arbitrary cycle-break point; excluded trace count is stated in the reason column. "
+        "Abandoned tool-call sub-signal (HIGH): a generation's finish_reasons contains "
+        "tool_calls/function_call and no execute_tool span follows it in the trace; gated on the "
+        "dataset containing execute_tool spans somewhere, else explicitly skipped."
     ),
     "D2": (
         "Truncation / finish_reason anomalies. content_filter in finish_reasons is reported "
@@ -56,11 +58,12 @@ METHODOLOGY = {
     ),
     "D5": (
         "Retry loops (MEDIUM). Sibling spans under one parent with an identical signature (name, "
-        "model|tool, plus input hash when content was captured), time-sequential and "
-        "non-overlapping (overlap = parallel fan-out, never fires). Fires at >=3 repeats, or >=2 "
-        "when at least one member is ERROR/exception/empty. In degraded mode (no content captured "
-        "anywhere in the dataset) the signature drops the input hash and a fire additionally "
-        "requires >=1 ERROR/empty member."
+        "model|tool, plus input hash when THAT SPAN's own content was captured), time-sequential "
+        "and non-overlapping (overlap = parallel fan-out, never fires). Fires at >=3 repeats, or "
+        ">=2 when at least one member is ERROR/exception/empty. Content mode is decided per span, "
+        "not dataset-wide: a span lacking its own captured content always falls back to a (name, "
+        "model|tool, max_tokens, temperature) signature and always requires >=1 ERROR/empty "
+        "member to fire, regardless of whether other traces in the dataset captured content."
     ),
     "D6": (
         "Cost anomalies (MEDIUM anomalies, INFO summaries). Detection runs on tokens: per (model, "
@@ -94,5 +97,8 @@ class ReportModel:
         return tuple(items)
 
     def count_at_or_above(self, tier: Tier) -> int:
+        """Findings at/above `tier` for --fail-on purposes. Non-gating
+        findings (always-on informational summaries, e.g. D6's top-costliest
+        traces) never count: they are not a detected problem, only context."""
         floor = _TIER_ORDER[tier]
-        return sum(1 for _, f in self.all_findings if _TIER_ORDER[f.tier] <= floor)
+        return sum(1 for _, f in self.all_findings if f.gating and _TIER_ORDER[f.tier] <= floor)

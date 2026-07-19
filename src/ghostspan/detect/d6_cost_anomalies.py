@@ -71,7 +71,7 @@ def run(
             Tier.INFO, len(top_traces),
             f"informational only; cost-coverage {cost_coverage:.0%} of generations have a known "
             "price (unknown models are tokens-only)",
-            examples,
+            examples, gating=False,
         ))
         by_model: dict[str, float] = {}
         for g in with_cost:
@@ -82,13 +82,14 @@ def run(
         findings.append(Finding(
             DETECTOR_ID, "Spend by model (informational)", Tier.INFO, len(by_model),
             f"estimated at {PRICES_AS_OF} prices; cost-coverage {cost_coverage:.0%}: {model_summary}", (),
+            gating=False,
         ))
     else:
         findings.append(Finding(
             DETECTOR_ID, "No cost estimate available", Tier.INFO, 0,
             "no generation model in this dataset matched the bundled pricing table or a "
             "supplied --price-map; token totals are still available above",
-            (),
+            (), gating=False,
         ))
 
     status = Status.RAN if any_group_ran else Status.PARTIAL

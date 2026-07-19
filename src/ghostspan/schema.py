@@ -133,14 +133,19 @@ class Trace:
             out.setdefault(s.parent_id, []).append(s)
         return {k: tuple(v) for k, v in out.items()}
 
-    def ancestors(self, span: Span) -> tuple[Span, ...]:
+    def ancestors(self, span: Span) -> Optional[tuple[Span, ...]]:
+        """Walk from `span` up to the trace root. Returns None if the
+        parent_id chain cycles back on itself (structurally invalid input)
+        instead of reaching a genuine root -- there is no well-defined root
+        in that case, and callers must not mistake an arbitrary
+        cycle-break point for one."""
         out = []
         cur = span
         seen = {cur.span_id}
         while cur.parent_id and cur.parent_id in self.by_id:
             parent = self.by_id[cur.parent_id]
             if parent.span_id in seen:
-                break
+                return None
             out.append(parent)
             seen.add(parent.span_id)
             cur = parent
@@ -156,11 +161,13 @@ class SkipRecord:
 
 @dataclass(frozen=True)
 class Coverage:
-    """The two dataset-wide facts detector gates actually need. Per-file
-    parse accounting lives in TraceSet.skipped instead of being duplicated
-    here; per-detector RAN/PARTIAL/SKIPPED accounting lives on DetectorResult."""
+    """The one dataset-wide fact a detector gate actually needs (D1's
+    abandoned-tool-call sub-signal). D5's content-mode decision is made per
+    span now, not dataset-wide, so it lives on Span.content_present instead.
+    Per-file parse accounting lives in TraceSet.skipped instead of being
+    duplicated here; per-detector RAN/PARTIAL/SKIPPED accounting lives on
+    DetectorResult."""
 
-    generations_with_content: int = 0
     has_execute_tool_spans: bool = False
 
 

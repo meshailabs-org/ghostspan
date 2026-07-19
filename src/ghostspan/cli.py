@@ -31,14 +31,35 @@ _FAIL_ON_FLOOR = {"high": Tier.HIGH, "medium": Tier.MEDIUM, "low": Tier.INFO}
 
 
 def _load_config(ctx: click.Context, param: click.Parameter, value: Optional[str]):
-    if value:
-        try:
-            with open(value, "rb") as f:
-                data = tomllib.load(f)
-        except (OSError, tomllib.TOMLDecodeError) as e:
-            raise click.UsageError(f"could not read --config {value}: {e}")
-        ctx.default_map = ctx.default_map or {}
-        ctx.default_map.update(data)
+    if not value:
+        return value
+    try:
+        with open(value, "rb") as f:
+            data = tomllib.load(f)
+    except (OSError, tomllib.TOMLDecodeError) as e:
+        raise click.UsageError(f"could not read --config {value}: {e}")
+
+    # TOML keys are written as the long flag name shown in --help (e.g.
+    # "out", "price-map"), which can differ from Click's internal parameter
+    # name (--out -> out_path). Click's default_map lookup is keyed by the
+    # internal name, so translate through the declared flags before
+    # populating it, and reject anything that doesn't match a real flag
+    # rather than silently ignoring it.
+    flag_to_param = {}
+    for p in ctx.command.params:
+        for opt in p.opts:
+            if opt.startswith("--"):
+                flag_to_param[opt[2:]] = p.name
+
+    translated = {}
+    for key, val in data.items():
+        param_name = flag_to_param.get(key)
+        if param_name is None:
+            raise click.UsageError(f"unknown key {key!r} in --config {value}")
+        translated[param_name] = val
+
+    ctx.default_map = ctx.default_map or {}
+    ctx.default_map.update(translated)
     return value
 
 
@@ -100,13 +121,19 @@ def main(
     if price_map_path:
         try:
             price_map = load_price_map(price_map_path)
-        except (OSError, json.JSONDecodeError, KeyError, ValueError) as e:
+        except (OSError, json.JSONDecodeError, ValueError) as e:
             raise click.UsageError(f"could not read --price-map {price_map_path}: {e}")
 
     try:
         trace_set = build_trace_set(paths, fmt=fmt, since=since, until=until)
     except InputError as e:
         click.echo(f"ghostspan: {e}", err=True)
+        sys.exit(3)
+    except RecursionError as e:
+        # Defense in depth: ingest already degrades deeply nested JSON to
+        # SkipRecords, but if anything still bubbles a raw RecursionError up
+        # here, it must exit cleanly (3) rather than print a traceback.
+        click.echo(f"ghostspan: input too deeply nested to parse: {e}", err=True)
         sys.exit(3)
     except ValueError as e:
         raise click.UsageError(str(e))

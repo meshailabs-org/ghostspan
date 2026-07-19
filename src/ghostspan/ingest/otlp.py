@@ -14,8 +14,16 @@ from typing import Iterator, Optional
 from ghostspan.ingest.common import coerce_status_code, extract_content, to_ns
 from ghostspan.schema import SkipRecord, Span, SpanEvent
 
+# Hand-recursive attribute flattening (arrayValue/kvlistValue can nest
+# arbitrarily deep). Capped well below Python's default recursion limit
+# (~1000) so a pathological attribute value degrades to a SkipRecord for
+# that one span instead of risking an uncaught RecursionError.
+_MAX_ATTR_DEPTH = 100
 
-def _flatten_value(value: dict):
+
+def _flatten_value(value: dict, depth: int = 0):
+    if depth > _MAX_ATTR_DEPTH:
+        raise ValueError(f"attribute value nesting exceeds max depth ({_MAX_ATTR_DEPTH})")
     if not isinstance(value, dict):
         return None
     if "stringValue" in value:
@@ -31,20 +39,22 @@ def _flatten_value(value: dict):
         return value["boolValue"]
     if "arrayValue" in value:
         values = (value.get("arrayValue") or {}).get("values", []) or []
-        return [_flatten_value(v) for v in values]
+        return [_flatten_value(v, depth + 1) for v in values]
     if "kvlistValue" in value:
         values = (value.get("kvlistValue") or {}).get("values", []) or []
-        return flatten_attrs(values)
+        return flatten_attrs(values, depth + 1)
     return None
 
 
-def flatten_attrs(kv_list: Optional[list]) -> dict:
+def flatten_attrs(kv_list: Optional[list], depth: int = 0) -> dict:
+    if depth > _MAX_ATTR_DEPTH:
+        raise ValueError(f"attribute nesting exceeds max depth ({_MAX_ATTR_DEPTH})")
     out: dict = {}
     for kv in kv_list or []:
         key = kv.get("key")
         if key is None:
             continue
-        out[key] = _flatten_value(kv.get("value", {}))
+        out[key] = _flatten_value(kv.get("value", {}), depth + 1)
     return out
 
 
@@ -74,7 +84,14 @@ def _build_span(raw: dict, resource_attrs: dict, trace_id_fallback: Optional[str
 
 
 def _iter_records(path: Path) -> Iterator[tuple[Optional[dict], Optional[str]]]:
-    """Yield (request_dict, None) or (None, error_reason) per top-level record."""
+    """Yield (request_dict, None) or (None, error_reason) per top-level record.
+
+    RecursionError is caught alongside JSONDecodeError everywhere json.load /
+    json.loads is called: a deeply nested document (e.g. 100k nested arrays)
+    blows Python's recursion limit inside the stdlib decoder itself, before
+    we ever see a parsed value, and must degrade the same way malformed JSON
+    does -- never propagate as an uncaught crash.
+    """
     with open(path, "r", encoding="utf-8") as f:
         first_line = f.readline()
         stripped = first_line.strip()
@@ -82,17 +99,17 @@ def _iter_records(path: Path) -> Iterator[tuple[Optional[dict], Optional[str]]]:
             f.seek(0)
             try:
                 yield json.load(f), None
-            except json.JSONDecodeError as e:
+            except (json.JSONDecodeError, RecursionError) as e:
                 yield None, f"invalid JSON: {e}"
             return
 
         try:
             first_obj = json.loads(stripped)
-        except json.JSONDecodeError:
+        except (json.JSONDecodeError, RecursionError):
             f.seek(0)
             try:
                 yield json.load(f), None
-            except json.JSONDecodeError as e:
+            except (json.JSONDecodeError, RecursionError) as e:
                 yield None, f"invalid JSON: {e}"
             return
 
@@ -103,7 +120,7 @@ def _iter_records(path: Path) -> Iterator[tuple[Optional[dict], Optional[str]]]:
                 continue
             try:
                 yield json.loads(line), None
-            except json.JSONDecodeError as e:
+            except (json.JSONDecodeError, RecursionError) as e:
                 yield None, f"malformed JSONL line: {e}"
 
 
@@ -116,7 +133,11 @@ def parse_otlp_file(path: Path) -> Iterator[tuple[Optional[Span], Optional[SkipR
             yield None, SkipRecord(source_file=source, line=None, reason=err)
             continue
         for rs in (request or {}).get("resourceSpans", []) or []:
-            resource_attrs = flatten_attrs((rs.get("resource") or {}).get("attributes", []))
+            try:
+                resource_attrs = flatten_attrs((rs.get("resource") or {}).get("attributes", []))
+            except (ValueError, RecursionError) as e:
+                yield None, SkipRecord(source_file=source, line=None, reason=f"malformed resource attributes: {e}")
+                continue
             for ss in rs.get("scopeSpans", []) or []:
                 for raw_span in ss.get("spans", []) or []:
                     try:
@@ -133,5 +154,5 @@ def sniff_is_otlp(path: Path) -> bool:
             return False
         obj = json.loads(line)
         return isinstance(obj, dict) and "resourceSpans" in obj
-    except (json.JSONDecodeError, OSError):
+    except (json.JSONDecodeError, RecursionError, OSError):
         return False

@@ -11,6 +11,7 @@ def _finding_dict(detector_name: str, f) -> dict:
     return {
         "detector_id": f.detector_id, "detector_name": detector_name, "title": f.title,
         "tier": f.tier.value, "count": f.count, "rate": f.rate, "group": f.group, "rule": f.rule,
+        "gating": f.gating,
         "examples": [{"trace_id": e.trace_id, "span_id": e.span_id, "note": e.note} for e in f.examples],
     }
 

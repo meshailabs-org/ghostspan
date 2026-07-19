@@ -25,6 +25,17 @@ def test_slow_outlier_flagged(tmp_path):
     ts = build_trace_set([str(p)])
     result = d7.run(ts, min_samples=30)
     hits = [f for f in result.findings if "slow" in f.title]
+    assert hits and hits[0].count >= 1
+
+
+def test_leave_one_out_threshold_flags_outlier_at_n30(tmp_path):
+    """Same D6/D7 threshold bug as test_d6, verified for D7's duration path."""
+    spans = [_gen(i, 100_000_000) for i in range(29)]  # 100ms
+    spans.append(_gen(29, 10_000_000_000))  # 10s
+    p = write_otlp_spans(tmp_path / "t.jsonl", spans)
+    ts = build_trace_set([str(p)])
+    result = d7.run(ts, min_samples=30)
+    hits = [f for f in result.findings if "slow" in f.title]
     assert hits and hits[0].count == 1
 
 

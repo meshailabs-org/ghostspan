@@ -14,12 +14,20 @@ NAME = "Swallowed errors"
 def run(traces: TraceSet) -> DetectorResult:
     high_examples, medium_examples = [], []
     high_count = medium_count = denominator = 0
+    cyclic_trace_ids: set[str] = set()
 
     for trace in traces.traces:
         for span in trace.spans:
             if span.status_code != StatusCode.ERROR:
                 continue
             ancestors = trace.ancestors(span)
+            if ancestors is None:
+                # Cyclic parent_id chain: there is no genuine root to
+                # compare against, so this span (and its trace) is dropped
+                # from the denominator rather than mislabeling an arbitrary
+                # cycle-break point as HIGH or MEDIUM.
+                cyclic_trace_ids.add(trace.trace_id)
+                continue
             if not ancestors:
                 continue  # span IS the root: nothing to swallow into
             denominator += 1
@@ -50,17 +58,21 @@ def run(traces: TraceSet) -> DetectorResult:
             tuple(medium_examples),
         ))
 
-    reason = None
+    reason_parts = []
+    if cyclic_trace_ids:
+        reason_parts.append(
+            f"{len(cyclic_trace_ids)} trace(s) excluded: cyclic parent_id chain, no well-defined root"
+        )
     if not traces.coverage.has_execute_tool_spans:
-        reason = (
-            "abandoned tool-call sub-signal skipped: no execute_tool spans found "
-            "anywhere in this dataset"
+        reason_parts.append(
+            "abandoned tool-call sub-signal skipped: no execute_tool spans found anywhere in this dataset"
         )
     else:
         abandoned = _abandoned_tool_calls(traces)
         if abandoned is not None:
             findings.append(abandoned)
 
+    reason = "; ".join(reason_parts) or None
     status = Status.PARTIAL if reason else Status.RAN
     return DetectorResult(DETECTOR_ID, NAME, status, denominator, reason, tuple(findings))
 
