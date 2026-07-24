@@ -8,7 +8,12 @@ from __future__ import annotations
 
 import json
 import sys
-import tomllib
+
+try:
+    import tomllib
+except ModuleNotFoundError:  # Python 3.10: tomllib landed in 3.11
+    import tomli as tomllib  # type: ignore[no-redef]
+
 from pathlib import Path
 from typing import Optional
 
@@ -36,7 +41,7 @@ def _load_config(ctx: click.Context, param: click.Parameter, value: Optional[str
     try:
         with open(value, "rb") as f:
             data = tomllib.load(f)
-    except (OSError, tomllib.TOMLDecodeError) as e:
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as e:
         raise click.UsageError(f"could not read --config {value}: {e}")
 
     # TOML keys are written as the long flag name shown in --help (e.g.
