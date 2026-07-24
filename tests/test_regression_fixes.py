@@ -151,3 +151,16 @@ def test_fix9_two_spans_pointing_at_each_other_produce_no_d1_finding(tmp_path):
     assert result.findings == ()
     assert result.denominator == 0
     assert "cyclic" in (result.reason or "")
+
+
+# --- Fix 10: non-UTF-8 --config must be a clean usage error, not a raw ---
+# UnicodeDecodeError traceback (tomllib/tomli decode before parsing).
+
+def test_fix10_non_utf8_config_is_a_usage_error(tmp_path):
+    bad = tmp_path / "bad.toml"
+    bad.write_bytes(b'out = "\xff\xfe"\n')
+    root = make_span("root", "t1", status="OK")
+    p = write_otlp_spans(tmp_path / "t.jsonl", [root])
+    result = CliRunner().invoke(main, [str(p), "--config", str(bad), "--no-file"])
+    assert result.exit_code == 2
+    assert "could not read --config" in result.output
